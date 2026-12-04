@@ -27,6 +27,7 @@ The options of a feature set (`--features="GVN^:option=value,..."`):
   for variants with a symmetric board but asymmetric rules), `split` (separate weights per perspective,
   for asymmetric variants like horde).
 - `king_buckets`: 1 to use king relative piece features (like HalfKAv2), 0 for plain piece-square features.
+  King buckets need exactly one king per side, so they are not available e.g. in horde.
 - `bucket`: how the layer stack is selected: `material` (pieces on the board), `fill` (occupied squares
   including walls, for filling games like amazons), `none`.
 - `flip`: how the board is seen from the black perspective: 0 as is, 1 ranks flipped, 2 rotated, 3 files flipped.
