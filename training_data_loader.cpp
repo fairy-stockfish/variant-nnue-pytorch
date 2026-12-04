@@ -1,4 +1,5 @@
 #include <iostream>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <algorithm>
@@ -395,9 +396,29 @@ private:
         is_white[i] = static_cast<float>(e.pos.sideToMove() == Color::White);
         outcome[i] = (e.result + 1.0f) / 2.0f;
         score[i] = e.score;
-        psqt_indices[i] = (e.pos.pieceCount() - 1) * 8 / MAX_PIECES;
+        check_piece_count(e.pos);
+        // Clamped like in the engine
+        psqt_indices[i] = std::clamp((e.pos.pieceCount() - 1) * 8 / MAX_PIECES, 0, 7);
         layer_stack_indices[i] = psqt_indices[i];
         fill_features(FeatureSet<Ts...>{}, i, e);
+    }
+
+    // The feature buffers have room for PIECE_COUNT pieces per position.
+    // Abort with a clear message instead of corrupting the heap otherwise.
+    static void check_piece_count(const Position& pos)
+    {
+        int count = pos.pieceCount();
+        for (PieceType pt = PieceType::Pawn; pt < PieceType::King; ++pt)
+            for (Color c : { Color::White, Color::Black })
+                count += pos.getHandCount(make_piece(pt, c));
+
+        if (count > MAX_PIECES)
+        {
+            std::cerr << "Position with " << count << " pieces exceeds PIECE_COUNT "
+                      << MAX_PIECES << " of variant.h. Make sure variant.h matches"
+                      << " the variant and regenerate it with trainer_config." << std::endl;
+            std::abort();
+        }
     }
 
     template <typename... Ts>
