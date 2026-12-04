@@ -35,6 +35,7 @@ def main():
   parser.add_argument("--no-smart-fen-skipping", action='store_true', dest='no_smart_fen_skipping', help="If used then no smart fen skipping will be done. By default smart fen skipping is done.")
   parser.add_argument("--random-fen-skipping", default=3, type=int, dest='random_fen_skipping', help="skip fens randomly on average random_fen_skipping before using one.")
   parser.add_argument("--resume-from-model", dest='resume_from_model', help="Initializes training using the weights from the given .pt model")
+  parser.add_argument("--psqt-init", choices=['auto', 'zero'], default='auto', dest='psqt_init', help="Initialization of the PSQT weights of a new network: auto (piece values, zero for variants where they are no good guess, e.g. ataxx) or zero.")
   parser.add_argument("--epoch-size", type=int, default=20000000, dest='epoch_size', help="Number of positions per epoch.")
   parser.add_argument("--validation-size", type=int, default=1000000, dest='validation_size', help="Number of positions per validation step.")
   features.add_argparse_args(parser)
@@ -45,6 +46,9 @@ def main():
       raise Exception('{0} does not exist'.format(f))
 
   feature_set = features.get_feature_set(args, args.train.split(';')[0])
+
+  if args.psqt_init == 'zero':
+    feature_set.initial_psqt[:] = 0
 
   if args.resume_from_model is None:
     nnue = M.NNUE(feature_set=feature_set, lambda_=args.lambda_)

@@ -79,6 +79,10 @@ python train.py ... --features="GVN^"
 where `^` denotes factorization. Options can be appended, e.g. `--features="GVN^:symmetry=split,king_buckets=1"`;
 options not given are chosen automatically for the variant.
 
+The PSQT weights of a new network start from the piece values of the variant, except in variants where
+stones are flipped or only added (e.g. ataxx, flipello, connect games), where material is no good guess
+and they start from zero. `--psqt-init=zero` starts from zero in any variant.
+
 `python cross_check_eval.py --net <net> --engine <stockfish> --data <val.fsf>` compares the evaluations of a
 network in the engine and in the trainer.
 
