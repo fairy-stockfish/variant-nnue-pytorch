@@ -1,7 +1,12 @@
 chess
 matplotlib
 --extra-index-url https://download.pytorch.org/whl/cu128
-torch
+# Upper bound so that pip takes the cu128 build from the PyTorch index: without it, a newer
+# release from PyPI wins, which has no CUDA support on Windows and may target another CUDA version on Linux.
+# 2.11 is the newest release on the cu128 index.
+torch<2.12
 pytorch-lightning==1.9.5
 tensorboard
+# pytorch-lightning 1.9.5 still imports pkg_resources, which was removed in setuptools 81
+setuptools<81
 cupy-cuda12x

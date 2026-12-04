@@ -20,8 +20,13 @@ source env/bin/activate
 pip install -r requirements.txt
 ```
 
-PyTorch with CUDA 11.8 will be automatically installed, along with the matching CuPy version
-If your GPU is CUDA 12.8 capable you can use requirements-CUDA128.txt instead of requirements.txt
+PyTorch with CUDA 11.8 will be automatically installed, along with the matching CuPy version.
+PyTorch builds for CUDA 11.8 are only available up to Python 3.13.
+If your GPU is CUDA 12.8 capable you can use requirements-CUDA128.txt instead of requirements.txt.
+
+To check that the CUDA build of PyTorch was installed, run
+`python -c "import torch; print(torch.__version__, torch.cuda.is_available())"`:
+the version should end in `+cu118` (or `+cu128`) and CUDA should be available.
 
 #### Build the fast DataLoader
 This requires a C++17 compiler and cmake.
