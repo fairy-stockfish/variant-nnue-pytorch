@@ -1,5 +1,6 @@
 import argparse
 import features
+import gvn
 import math
 import model as M
 import numpy
@@ -23,8 +24,8 @@ def ascii_hist(name, x, bins=6):
     xi = '{0: <8.4g}'.format(xi).ljust(10)
     print('{0}| {1}'.format(xi,bar))
 
-# hardcoded for now
-VERSION = 0x7AF32F20
+# Version of the generic variant networks (GvnArchitecture in the engine)
+VERSION = gvn.NETWORK_VERSION
 DEFAULT_DESCRIPTION = "Network trained with the https://github.com/ianfab/variant-nnue-pytorch trainer."
 
 class NNUEWriter():
@@ -39,6 +40,7 @@ class NNUEWriter():
 
     fc_hash = self.fc_hash(model)
     self.write_header(model, fc_hash, description)
+    self.buf.extend(model.feature_set.schema_bytes()) # Feature layout
     self.int32(model.feature_set.hash ^ (M.L1*2)) # Feature transformer hash
     self.write_feature_transformer(model)
     for l1, l2, output in model.layer_stacks.get_coalesced_layer_stacks():
@@ -130,13 +132,20 @@ class NNUEWriter():
     self.buf.extend(struct.pack("<I", v))
 
 class NNUEReader():
-  def __init__(self, f, feature_set):
+  def __init__(self, f, variant, variants_file=None):
     self.f = f
+    self.read_int32(VERSION) # version
+    network_hash = self.read_int32()
+    desc_len = self.read_int32() # Network definition
+    self.description = self.f.read(desc_len)
+    # The file contains the real features only
+    feature_set = gvn.FeatureSet.from_network_schema(gvn.read_schema_bytes(self.f), variant, variants_file)
     self.feature_set = feature_set
     self.model = M.NNUE(feature_set)
     fc_hash = NNUEWriter.fc_hash(self.model)
+    if network_hash != fc_hash ^ feature_set.hash ^ (M.L1*2):
+      raise Exception("Expected network hash %x, got %x" % (fc_hash ^ feature_set.hash ^ (M.L1*2), network_hash))
 
-    self.read_header(feature_set, fc_hash)
     self.read_int32(feature_set.hash ^ (M.L1*2)) # Feature transformer hash
     self.read_feature_transformer(self.model.input, self.model.num_psqt_buckets)
     for i in range(self.model.num_ls_buckets):
@@ -153,12 +162,6 @@ class NNUEReader():
       self.model.layer_stacks.l2.bias.data[i*M.L3:(i+1)*M.L3] = l2.bias
       self.model.layer_stacks.output.weight.data[i:(i+1), :] = output.weight
       self.model.layer_stacks.output.bias.data[i:(i+1)] = output.bias
-
-  def read_header(self, feature_set, fc_hash):
-    self.read_int32(VERSION) # version
-    self.read_int32(fc_hash ^ feature_set.hash ^ (M.L1*2)) # halfkp network hash
-    desc_len = self.read_int32() # Network definition
-    description = self.f.read(desc_len)
 
   def tensor(self, dtype, shape):
     d = numpy.fromfile(self.f, dtype, reduce(operator.mul, shape, 1))
@@ -209,22 +212,32 @@ def main():
   parser.add_argument("target", help="Target file (can be .pt or .nnue)")
   parser.add_argument("--description", default=None, type=str, dest='description', help="The description string to include in the network. Only works when serializing into a .nnue file.")
   features.add_argparse_args(parser)
+  parser.set_defaults(features=None)
   args = parser.parse_args()
-
-  feature_set = features.get_feature_set_from_name(args.features)
 
   print('Converting %s to %s' % (args.source, args.target))
 
   if args.source.endswith('.ckpt'):
-    nnue = M.NNUE.load_from_checkpoint(args.source, feature_set=feature_set)
+    # The checkpoint stores the feature set it was trained with
+    info = torch.load(args.source, map_location='cpu', weights_only=False).get('feature_set')
+    if info is None and args.variant is None:
+      raise Exception('The checkpoint does not name its feature set, please specify --variant and --features')
+    info = info or {}
+    name = args.features or info.get('name', 'GVN^')
+    variant = args.variant or info['variant']
+    variants_file = args.variants_file or info.get('variants_file')
+    feature_set = features.get_feature_set_from_name(name, variant, variants_file)
+    nnue = M.NNUE.load_from_checkpoint(args.source, feature_set=feature_set, map_location='cpu')
     nnue.eval()
   elif args.source.endswith('.pt'):
     # Load with weights_only=False to avoid safe_globals complexity
     # This is safe since we trust the checkpoint source
     nnue = torch.load(args.source, weights_only=False)
   elif args.source.endswith('.nnue'):
+    if args.variant is None:
+      raise Exception('Please specify the --variant of the network')
     with open(args.source, 'rb') as f:
-      reader = NNUEReader(f, feature_set)
+      reader = NNUEReader(f, args.variant, args.variants_file)
       nnue = reader.model
   else:
     raise Exception('Invalid network input format.')

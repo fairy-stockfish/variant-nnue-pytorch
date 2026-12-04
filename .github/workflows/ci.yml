@@ -19,7 +19,18 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: fairy-stockfish/variant-nnue-tools
+          # TODO: use the default branch once the format v2 generator is merged
+          ref: claude/vigilant-maxwell-q7t825
           path: variant-nnue-tools
+
+      - name: Checkout Fairy-Stockfish
+        id: fsf
+        uses: actions/checkout@v4
+        with:
+          repository: fairy-stockfish/Fairy-Stockfish
+          # TODO: use the default branch once the generic variant networks are merged
+          ref: claude/vigilant-maxwell-q7t825
+          path: Fairy-Stockfish
 
       - name: Cache engine binary
         id: engine-cache
@@ -43,11 +54,15 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements-CPU.txt
 
-      - name: Build data loader
-        run: sh compile_data_loader.bat
+      - name: Build Fairy-Stockfish and its trainer library
+        working-directory: Fairy-Stockfish/src
+        run: |
+          make -j$(nproc) ARCH=x86-64-modern largeboards=yes build
+          make -j$(nproc) ARCH=x86-64-modern largeboards=yes trainer-lib
+          cp libfsf_trainer.so ../../
 
       - name: Feature transformer tests
         run: python tests/test_feature_transformer.py
 
       - name: End-to-end training smoke test
-        run: scripts/cpu_smoke_test.sh variant-nnue-tools/src/stockfish smoke_test
+        run: scripts/cpu_smoke_test.sh variant-nnue-tools/src/stockfish Fairy-Stockfish/src/stockfish smoke_test

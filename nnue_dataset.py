@@ -4,14 +4,11 @@ import torch
 import os
 import sys
 import glob
+import gvn
 from torch.utils.data import Dataset
 
-local_dllpath = [n for n in glob.glob('./*training_data_loader.*') if n.endswith('.so') or n.endswith('.dll') or n.endswith('.dylib')]
-if not local_dllpath:
-    print('Cannot find data_loader shared library.')
-    sys.exit(1)
-dllpath = os.path.abspath(local_dllpath[0])
-dll = ctypes.cdll.LoadLibrary(dllpath)
+# The data loader is part of the trainer library of the engine, see gvn.py
+dll = gvn.lib()
 
 class SparseBatch(ctypes.Structure):
     _fields_ = [

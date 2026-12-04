@@ -3,14 +3,15 @@
 # data generation -> training -> serialization -> loading the net in the engine.
 # The resulting net is meaningless; only the functionality is verified.
 #
-# Usage: scripts/cpu_smoke_test.sh <path to variant-nnue-tools stockfish binary> [work dir]
-# Requires the data loader to be built (compile_data_loader.bat) and the
+# Usage: scripts/cpu_smoke_test.sh <path to variant-nnue-tools stockfish binary> <path to Fairy-Stockfish binary> [work dir]
+# Requires the trainer library of Fairy-Stockfish (make trainer-lib, see README) and the
 # Python dependencies to be installed (CuPy is not needed).
 
 set -euo pipefail
 
-ENGINE=$(realpath "$1")
-WORKDIR=$(realpath -m "${2:-smoke_test}")
+GENERATOR=$(realpath "$1")
+ENGINE=$(realpath "$2")
+WORKDIR=$(realpath -m "${3:-smoke_test}")
 VARIANT=chess
 PYTHON=${PYTHON:-python}
 TRAINER_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -26,8 +27,8 @@ generate() {
         "setoption name Use NNUE value false" \
         "setoption name PruneAtShallowDepth value false" \
         "generate_training_data depth 3 count $count random_multi_pv 4 random_multi_pv_diff 100 random_move_count 8 random_move_max_ply 20 write_min_ply 5 eval_limit 10000 seed $seed output_file_name $WORKDIR/$name" \
-        "quit" | "$ENGINE"
-    test -s "$WORKDIR/$name.bin"
+        "quit" | "$GENERATOR"
+    test -s "$WORKDIR/$name.fsf"
 }
 
 echo "=== Generating training data ==="
@@ -36,7 +37,7 @@ generate val 5000 2
 
 echo "=== Training on CPU ==="
 cd "$TRAINER_DIR"
-"$PYTHON" train.py "$WORKDIR/train.bin" "$WORKDIR/val.bin" \
+"$PYTHON" train.py "$WORKDIR/train.fsf" "$WORKDIR/val.fsf" \
     --accelerator cpu --threads 2 --num-workers 1 \
     --batch-size 1024 --epoch-size 20000 --validation-size 5000 \
     --max_epochs 2 --enable_progress_bar false \
@@ -48,11 +49,13 @@ echo "=== Serializing ==="
 # The engine only loads nets whose file name starts with the variant name.
 NET="$WORKDIR/$VARIANT-smoke.nnue"
 "$PYTHON" serialize.py "$CKPT" "$NET"
-# Round trip .nnue -> .pt -> .nnue must be lossless. A .nnue file only contains
-# the real (non-factorized) features, so read it with the plain feature set.
-"$PYTHON" serialize.py "$NET" "$WORKDIR/roundtrip.pt" --features=HalfKAv2
-"$PYTHON" serialize.py "$WORKDIR/roundtrip.pt" "$WORKDIR/$VARIANT-roundtrip.nnue" --features=HalfKAv2
+# Round trip .nnue -> .pt -> .nnue must be lossless.
+"$PYTHON" serialize.py "$NET" "$WORKDIR/roundtrip.pt" --variant=$VARIANT
+"$PYTHON" serialize.py "$WORKDIR/roundtrip.pt" "$WORKDIR/$VARIANT-roundtrip.nnue"
 cmp "$NET" "$WORKDIR/$VARIANT-roundtrip.nnue"
+
+echo "=== Comparing the evaluations of the engine and the trainer ==="
+"$PYTHON" cross_check_eval.py --net "$NET" --engine "$ENGINE" --data "$WORKDIR/val.fsf" --count 200
 
 echo "=== Loading the net in the engine ==="
 cd "$WORKDIR"

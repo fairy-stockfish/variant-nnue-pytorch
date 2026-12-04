@@ -1,117 +1,111 @@
+'''
+Compares the evaluations of a network in the engine with those of the model
+in the trainer, for positions from a training data file (format v2).
+
+  python cross_check_eval.py --net 3check-x.nnue --engine ./stockfish --data val.fsf [--count 1000]
+
+The variant is taken from the header of the data unless --variant is given.
+'''
+
 import argparse
-import features
-import serialize
-import nnue_dataset
-import subprocess
 import re
-import chess
-from model import NNUE
+import subprocess
+
 import torch
 
-DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
+import features
+import serialize
 
-def read_model(nnue_path, feature_set):
-    with open(nnue_path, 'rb') as f:
-        reader = serialize.NNUEReader(f, feature_set)
-        return reader.model
+# The engine prints evaluations in pawns
+PAWN_VALUE_EG = 208
 
-def eval_model_batch(model, batch):
-    us, them, white_indices, white_values, black_indices, black_values, outcome, score, psqt_indices, layer_stack_indices = batch.contents.get_tensors(DEVICE)
+re_nnue_eval = re.compile(r'NNUE evaluation\s+([+-]?\d*\.?\d+)')
 
-    evals = [v.item() for v in model.forward(us, them, white_indices, white_values, black_indices, black_values, psqt_indices, layer_stack_indices) * 600.0]
-    for i in range(len(evals)):
-        if them[i] > 0.5:
-            evals[i] = -evals[i]
-    return evals
 
-re_nnue_eval = re.compile(r'NNUE evaluation:\s*?(-?\d*?\.\d*)')
+def model_evals(model, feature_set, fens):
+  '''Evaluations of the model in internal units from the white point of view (None if not supported).'''
+  evals = []
+  for fen in fens:
+    f = feature_set.position_features(fen)
+    if f is None:
+      evals.append(None)
+      continue
+    white, black, bucket, white_to_move = f
+    n = max(len(white), len(black), 1)
+    def tensors(idx):
+      i = torch.full((1, n), -1, dtype=torch.int32)
+      v = torch.zeros((1, n), dtype=torch.float32)
+      i[0, :len(idx)] = torch.tensor(idx, dtype=torch.int32)
+      v[0, :len(idx)] = 1.0
+      return i, v
+    wi, wv = tensors(white)
+    bi, bv = tensors(black)
+    us = torch.tensor([[1.0 if white_to_move else 0.0]])
+    b = torch.tensor([bucket], dtype=torch.long)
+    with torch.no_grad():
+      v = model.forward(us, 1.0 - us, wi, wv, bi, bv, b, b).item() * 600.0
+    evals.append(v if white_to_move else -v)
+  return evals
 
-def compute_basic_eval_stats(evals):
-    min_engine_eval = min(evals)
-    max_engine_eval = max(evals)
-    avg_engine_eval = sum(evals) / len(evals)
-    avg_abs_engine_eval = sum(abs(v) for v in evals) / len(evals)
 
-    return min_engine_eval, max_engine_eval, avg_engine_eval, avg_abs_engine_eval
+def engine_evals(engine_path, net_path, variant, variants_file, fens):
+  '''Evaluations of the engine in internal units from the white point of view (None if not available).'''
+  engine = subprocess.Popen([engine_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
+  parts = ['uci']
+  if variants_file:
+    parts.append('setoption name VariantPath value {}'.format(variants_file))
+  parts += ['setoption name UCI_Variant value {}'.format(variant),
+            'setoption name EvalFile value {}'.format(net_path)]
+  for fen in fens:
+    parts += ['position fen {}'.format(fen), 'eval', 'echo-separator']
+  parts.append('quit')
+  out = engine.communicate(input='\n'.join(parts) + '\n')[0]
+  # Unknown commands are echoed, which separates the output of the positions
+  blocks = re.split(r"Unknown command.*echo-separator.*", out)
+  evals = []
+  for block in blocks[:len(fens)]:
+    m = re_nnue_eval.search(block)
+    evals.append(float(m.group(1)) * PAWN_VALUE_EG if m else None)
+  return evals
 
-def compute_correlation(engine_evals, model_evals):
-    if len(engine_evals) != len(model_evals):
-        raise Exception("number of engine evals doesn't match the number of model evals")
-
-    min_engine_eval, max_engine_eval, avg_engine_eval, avg_abs_engine_eval = compute_basic_eval_stats(engine_evals)
-    min_model_eval, max_model_eval, avg_model_eval, avg_abs_model_eval = compute_basic_eval_stats(model_evals)
-
-    print('Min engine/model eval: {} / {}'.format(min_engine_eval, min_model_eval))
-    print('Max engine/model eval: {} / {}'.format(max_engine_eval, max_model_eval))
-    print('Avg engine/model eval: {} / {}'.format(avg_engine_eval, avg_model_eval))
-    print('Avg abs engine/model eval: {} / {}'.format(avg_abs_engine_eval, avg_abs_model_eval))
-
-    relative_model_error = sum(abs(model - engine) / (abs(engine)+0.001) for model, engine in zip(model_evals, engine_evals)) / len(engine_evals)
-    relative_engine_error = sum(abs(model - engine) / (abs(model)+0.001) for model, engine in zip(model_evals, engine_evals)) / len(engine_evals)
-    print('Relative engine error: {}'.format(relative_engine_error))
-    print('Relative model error: {}'.format(relative_model_error))
-    print('Avg abs difference: {}'.format(sum(abs(model - engine) for model, engine in zip(model_evals, engine_evals)) / len(engine_evals)))
-
-def eval_engine_batch(engine_path, net_path, fens):
-    engine = subprocess.Popen([engine_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
-    parts = ['uci', 'setoption name EvalFile value {}'.format(net_path)]
-    for fen in fens:
-        parts.append('position fen {}'.format(fen))
-        parts.append('eval')
-    parts.append('quit')
-    query = '\n'.join(parts)
-    out = engine.communicate(input=query)[0]
-    evals = re.findall(re_nnue_eval, out)
-    return [int(float(v)*208) for v in evals]
-
-def filter_fens(fens):
-    # We don't want fens where a king is in check, as these cannot be evaluated by the engine.
-    filtered_fens = []
-    for fen in fens:
-        board = chess.Board(fen=fen)
-        if not board.is_check():
-            filtered_fens.append(fen)
-    return filtered_fens
 
 def main():
-    parser = argparse.ArgumentParser(description="")
-    parser.add_argument("--net", type=str, help="path to a .nnue net")
-    parser.add_argument("--engine", type=str, help="path to stockfish")
-    parser.add_argument("--data", type=str, help="path to a .bin dataset")
-    parser.add_argument("--checkpoint", type=str, help="Optional checkpoint (used instead of nnue for local eval)")
-    parser.add_argument("--count", type=int, default=100, help="number of datapoints to process")
-    features.add_argparse_args(parser)
-    args = parser.parse_args()
+  parser = argparse.ArgumentParser(description='Compares the evaluations of the engine and the model.')
+  parser.add_argument('--net', type=str, required=True, help='path to a .nnue net')
+  parser.add_argument('--engine', type=str, required=True, help='path to Fairy-Stockfish')
+  parser.add_argument('--data', type=str, required=True, help='path to training data (format v2)')
+  parser.add_argument('--count', type=int, default=1000, help='number of positions')
+  features.add_argparse_args(parser)
+  args = parser.parse_args()
 
-    batch_size = 1000
+  import gvn
+  variant = features.get_variant(args, args.data)
+  fens = []
+  for r in gvn.read_data_records(args.data):
+    fens.append(r['fen'])
+    if len(fens) >= args.count:
+      break
 
-    feature_set = features.get_feature_set_from_name(args.features)
-    if args.checkpoint:
-        model = NNUE.load_from_checkpoint(args.checkpoint, feature_set=feature_set)
-    else:
-        model = read_model(args.net, feature_set)
-    model.eval()
-    model.to(DEVICE)
-    fen_batch_provider = make_fen_batch_provider(args.data, batch_size)
+  with open(args.net, 'rb') as f:
+    reader = serialize.NNUEReader(f, variant, args.variants_file)
+  model = reader.model
+  model.eval()
 
-    model_evals = []
-    engine_evals = []
+  m = model_evals(model, reader.feature_set, fens)
+  e = engine_evals(args.engine, args.net, variant, args.variants_file, fens)
+  pairs = [(a, b) for a, b in zip(e, m) if a is not None and b is not None]
+  if not pairs:
+    raise Exception('No positions could be compared')
 
-    done = 0
-    print('Processed {} positions.'.format(done))
-    while done < args.count:
-        fens = filter_fens(next(fen_batch_provider))
+  diffs = [abs(a - b) for a, b in pairs]
+  print('Positions compared: {} of {}'.format(len(pairs), len(fens)))
+  print('Avg abs engine eval: {:.1f}'.format(sum(abs(a) for a, _ in pairs) / len(pairs)))
+  print('Avg abs model eval: {:.1f}'.format(sum(abs(b) for _, b in pairs) / len(pairs)))
+  print('Avg abs difference: {:.2f}'.format(sum(diffs) / len(diffs)))
+  print('Max abs difference: {:.2f}'.format(max(diffs)))
+  corr = torch.corrcoef(torch.tensor(pairs).T)[0, 1].item()
+  print('Correlation: {:.5f}'.format(corr))
 
-        b = nnue_dataset.make_sparse_batch_from_fens(feature_set, fens, [0] * len(fens), [1] * len(fens), [0] * len(fens))
-        model_evals += eval_model_batch(model, b)
-        nnue_dataset.destroy_sparse_batch(b)
-
-        engine_evals += eval_engine_batch(args.engine, args.net, fens)
-
-        done += len(fens)
-        print('Processed {} positions.'.format(done))
-
-    compute_correlation(engine_evals, model_evals)
 
 if __name__ == '__main__':
-    main()
+  main()

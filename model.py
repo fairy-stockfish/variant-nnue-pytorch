@@ -12,12 +12,16 @@ L2 = 16
 L3 = 32
 
 def coalesce_ft_weights(model, layer):
+  '''The weights of the real features with the weights of their virtual features added.'''
   weight = layer.weight.data
-  indices = model.feature_set.get_virtual_to_real_features_gather_indices()
-  weight_coalesced = weight.new_zeros((model.feature_set.num_real_features, weight.shape[1]))
-  for i_real, is_virtual in enumerate(indices):
-    weight_coalesced[i_real, :] = sum(weight[i_virtual, :] for i_virtual in is_virtual)
-  return weight_coalesced
+  fs = model.feature_set
+  coalesced = weight[:fs.num_real_features, :].clone()
+  table = torch.from_numpy(fs.factor_table).long()
+  for j in range(table.shape[1]):
+    idx = table[:, j]
+    mask = idx >= 0
+    coalesced[mask] += weight[idx[mask], :]
+  return coalesced
 
 def get_parameters(layers):
   return [p for layer in layers for p in layer.parameters()]
@@ -208,38 +212,26 @@ class NNUE(pl.LightningModule):
   '''
   def set_feature_set(self, new_feature_set):
     if self.feature_set.name == new_feature_set.name:
+      self.feature_set = new_feature_set
       return
 
-    # TODO: Implement this for more complicated conversions.
-    #       Currently we support only a single feature block.
-    if len(self.feature_set.features) > 1:
-      raise Exception('Cannot change feature set from {} to {}.'.format(self.feature_set.name, new_feature_set.name))
-
-    # Currently we only support conversion for feature sets with
-    # one feature block each so we'll dig the feature blocks directly
-    # and forget about the set.
-    old_feature_block = self.feature_set.features[0]
-    new_feature_block = new_feature_set.features[0]
-
-    # next(iter(new_feature_block.factors)) is the way to get the
-    # first item in an OrderedDict. (the ordered dict being str : int
-    # mapping of the factor name to its size).
-    # It is our new_feature_factor_name.
-    # For example old_feature_block.name == "HalfKP"
-    # and new_feature_factor_name == "HalfKP^"
-    # We assume here that the "^" denotes factorized feature block
-    # and we would like feature block implementers to follow this convention.
-    # So if our current feature_set matches the first factor in the new_feature_set
-    # we only have to add the virtual feature on top of the already existing real ones.
-    if old_feature_block.name == next(iter(new_feature_block.factors)):
-      # We can just extend with zeros since it's unfactorized -> factorized
+    # Only adding the virtual features of the factorization is supported:
+    # the real features keep their indices and the virtual ones start at zero.
+    if (self.feature_set.variant == new_feature_set.variant
+        and not self.feature_set.factorized and new_feature_set.factorized
+        and self.feature_set.name == new_feature_set.unfactorized_name()):
       weights = self.input.weight
-      padding = weights.new_zeros((new_feature_block.num_virtual_features, weights.shape[1]))
+      padding = weights.new_zeros((new_feature_set.num_virtual_features, weights.shape[1]))
       weights = torch.cat([weights, padding], dim=0)
       self.input.weight = nn.Parameter(weights)
       self.feature_set = new_feature_set
     else:
       raise Exception('Cannot change feature set from {} to {}.'.format(self.feature_set.name, new_feature_set.name))
+
+  def on_save_checkpoint(self, checkpoint):
+    # Allows serialize.py to restore the feature set
+    fs = self.feature_set
+    checkpoint['feature_set'] = dict(name=fs.name, variant=fs.variant, variants_file=fs.variants_file)
 
   def forward(self, us, them, white_indices, white_values, black_indices, black_values, psqt_indices, layer_stack_indices):
     wp, bp = self.input(white_indices, white_values, black_indices, black_values)

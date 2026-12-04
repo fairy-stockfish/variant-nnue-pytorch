@@ -23,8 +23,8 @@ def make_data_loaders(train_filename, val_filename, feature_set, num_workers, ba
 
 def main():
   parser = argparse.ArgumentParser(description="Trains the network.")
-  parser.add_argument("train", help="Training data (.bin)")
-  parser.add_argument("val", help="Validation data (.bin)")
+  parser.add_argument("train", help="Training data (format v2, several files separated by ';')")
+  parser.add_argument("val", help="Validation data (format v2, several files separated by ';')")
   parser = pl.Trainer.add_argparse_args(parser)
   parser.add_argument("--lambda", default=1.0, type=float, dest='lambda_', help="lambda=1.0 = train on evaluations, lambda=0.0 = train on game results, interpolates between (default=1.0).")
   parser.add_argument("--num-workers", default=1, type=int, dest='num_workers', help="Number of worker threads to use for data loading. Currently only works well for bin.")
@@ -40,12 +40,11 @@ def main():
   features.add_argparse_args(parser)
   args = parser.parse_args()
 
-  if not os.path.exists(args.train):
-    raise Exception('{0} does not exist'.format(args.train))
-  if not os.path.exists(args.val):
-    raise Exception('{0} does not exist'.format(args.val))
+  for f in args.train.split(';') + args.val.split(';'):
+    if not os.path.exists(f):
+      raise Exception('{0} does not exist'.format(f))
 
-  feature_set = features.get_feature_set_from_name(args.features)
+  feature_set = features.get_feature_set(args, args.train.split(';')[0])
 
   if args.resume_from_model is None:
     nnue = M.NNUE(feature_set=feature_set, lambda_=args.lambda_)
@@ -56,6 +55,7 @@ def main():
     nnue.set_feature_set(feature_set)
     nnue.lambda_ = args.lambda_
 
+  print("Variant: {}".format(feature_set.variant))
   print("Feature set: {}".format(feature_set.name))
   print("Num real features: {}".format(feature_set.num_real_features))
   print("Num virtual features: {}".format(feature_set.num_virtual_features))

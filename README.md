@@ -28,24 +28,27 @@ To check that the CUDA build of PyTorch was installed, run
 `python -c "import torch; print(torch.__version__, torch.cuda.is_available())"`:
 the version should end in `+cu118` (or `+cu128`) and CUDA should be available.
 
-#### Build the fast DataLoader
-This requires a C++17 compiler and cmake.
+#### Build the trainer library of Fairy-Stockfish
+The input features of the networks and the data loader are part of the engine, so the trainer
+always matches the engine it trains for. Build the library in the `src` directory of
+[Fairy-Stockfish](https://github.com/fairy-stockfish/Fairy-Stockfish) (requires a C++17 compiler):
+```
+make trainer-lib ARCH=x86-64-avx2 largeboards=yes
+```
+and copy `libfsf_trainer.so` next to `train.py` or set the environment variable `FSF_TRAINER_LIB` to its path.
 
-Windows:
-```
-compile_data_loader.bat
-```
-
-Linux/Mac:
-```
-sh compile_data_loader.bat
-```
+#### Training data
+The training data uses the format of Fairy-Stockfish version 2 (`.fsf`): FEN based records that
+contain the whole state of the game (remaining checks, walls, gates, counting, etc.) and a header
+that names the variant. It is written by `generate_training_data` of
+[variant-nnue-tools](https://github.com/fairy-stockfish/variant-nnue-tools), see `src/trainer/training_data.h`
+in Fairy-Stockfish for the specification. The old `.bin` format is no longer supported.
 
 # Train a network
 
 ```
 source env/bin/activate
-python train.py train_data.bin val_data.bin
+python train.py train_data.fsf val_data.fsf
 ```
 
 ## Resuming from a checkpoint
@@ -66,13 +69,18 @@ Without a GPU (or without CuPy) the feature transformer falls back to a pure PyT
 
 `scripts/cpu_smoke_test.sh <path to variant-nnue-tools stockfish>` runs the whole workflow (data generation, CPU training,
 serialization, loading the net in the engine) on a tiny data set in about a minute. CI runs it on every push.
-## Feature set selection
-By default the trainer uses a factorized HalfKAv2 feature set (named "HalfKAv2^")
-If you wish to change the feature set used then you can use the `--features=NAME` option. For the list of available features see `--help`
-The default is:
+## Variant and feature set selection
+The variant is read from the header of the training data (or `--variant`, and `--variants-file` for variants
+defined in a variants.ini). The networks use the generic variant features (GVN) of Fairy-Stockfish,
+which the engine derives from the rules of the variant; see `docs/features.md`. The default is
 ```
-python train.py ... --features="HalfKAv2^"
+python train.py ... --features="GVN^"
 ```
+where `^` denotes factorization. Options can be appended, e.g. `--features="GVN^:symmetry=split,king_buckets=1"`;
+options not given are chosen automatically for the variant.
+
+`python cross_check_eval.py --net <net> --engine <stockfish> --data <val.fsf>` compares the evaluations of a
+network in the engine and in the trainer.
 
 # Logging
 

@@ -1,51 +1,37 @@
-from feature_block import *
-from feature_set import *
-
-import argparse
-
 '''
-Each module that defines feature blocks must be imported here and
-added to the _feature_modules list. Each such module must define a
-function `get_feature_block_clss` at module scope that returns the list
-of feature block classes in that module.
+The feature sets of the trainer. The input features of the generic variant
+networks (GVN) are defined by the engine, see gvn.py.
 '''
-import halfkp
-import halfka
-import halfka_v2
 
-_feature_modules = [halfkp, halfka, halfka_v2]
+import gvn
 
-_feature_blocks_by_name = dict()
-
-def _add_feature_block(feature_block_cls):
-    feature_block = feature_block_cls()
-    _feature_blocks_by_name[feature_block.name] = feature_block
-
-def _add_features_blocks_from_module(module):
-    feature_block_clss = module.get_feature_block_clss()
-    for feature_block_cls in feature_block_clss:
-        _add_feature_block(feature_block_cls)
-
-def get_feature_block_from_name(name):
-    return _feature_blocks_by_name[name]
-
-def get_feature_blocks_from_names(names):
-    return [_feature_blocks_by_name[name] for name in names]
-
-def get_feature_set_from_name(name):
-    feature_block_names = name.split('+')
-    blocks = get_feature_blocks_from_names(feature_block_names)
-    return FeatureSet(blocks)
-
-def get_available_feature_blocks_names():
-    return list(iter(_feature_blocks_by_name))
 
 def add_argparse_args(parser):
-    _default_feature_set_name = 'HalfKAv2^'
-    parser.add_argument("--features", dest='features', default=_default_feature_set_name, help="The feature set to use. Can be a union of feature blocks (for example P+HalfKP). \"^\" denotes a factorized block. Currently available feature blocks are: " + ', '.join(get_available_feature_blocks_names()))
+  parser.add_argument("--features", dest='features', default='GVN^',
+                      help="The feature set: \"GVN\" or \"GVN^\" (factorized), optionally with options, "
+                           "e.g. \"GVN^:symmetry=split,king_buckets=1,bucket=fill,flip=1\". "
+                           "symmetry: mirrored, tagged or split; king_buckets: 0 or 1; "
+                           "bucket: material, fill or none; flip: 0 (none), 1 (ranks), 2 (rotation), 3 (files). "
+                           "Options not given are chosen automatically for the variant.")
+  parser.add_argument("--variant", dest='variant', default=None,
+                      help="The variant. Defaults to the variant in the header of the training data.")
+  parser.add_argument("--variants-file", dest='variants_file', default=None,
+                      help="A variants.ini file defining the variant.")
 
-def _init():
-    for module in _feature_modules:
-        _add_features_blocks_from_module(module)
 
-_init()
+def get_variant(args, data_file=None):
+  if args.variant:
+    return args.variant
+  if data_file:
+    variant = gvn.read_data_header(data_file).get('variant')
+    if variant:
+      return variant
+  raise Exception('The variant is unknown, please specify --variant')
+
+
+def get_feature_set_from_name(name, variant, variants_file=None):
+  return gvn.FeatureSet(name, variant, variants_file)
+
+
+def get_feature_set(args, data_file=None):
+  return get_feature_set_from_name(args.features, get_variant(args, data_file), args.variants_file)
