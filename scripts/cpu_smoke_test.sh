@@ -34,10 +34,12 @@ generate() {
 echo "=== Generating training data ==="
 generate train 20000 1
 generate val 5000 2
+# Compressed training data is read directly
+gzip -c "$WORKDIR/train.fsf" > "$WORKDIR/train.fsf.gz"
 
 echo "=== Training on CPU ==="
 cd "$TRAINER_DIR"
-"$PYTHON" train.py "$WORKDIR/train.fsf" "$WORKDIR/val.fsf" \
+"$PYTHON" train.py "$WORKDIR/train.fsf.gz" "$WORKDIR/val.fsf" \
     --accelerator cpu --threads 2 --num-workers 1 \
     --batch-size 1024 --epoch-size 20000 --validation-size 5000 \
     --max_epochs 2 --enable_progress_bar false \

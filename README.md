@@ -35,7 +35,9 @@ always matches the engine it trains for. Build the library in the `src` director
 ```
 make trainer-lib ARCH=x86-64-avx2 largeboards=yes
 ```
-and copy `libfsf_trainer.so` next to `train.py` or set the environment variable `FSF_TRAINER_LIB` to its path.
+and copy the library (`libfsf_trainer.so` on Linux, `libfsf_trainer.dll` on Windows, `libfsf_trainer.dylib` on macOS)
+next to `train.py` or set the environment variable `FSF_TRAINER_LIB` to its path. On Windows, build it with
+MinGW (e.g. MSYS2) like the engine; the library needs no further DLLs.
 
 #### Training data
 The training data uses the format of Fairy-Stockfish version 2 (`.fsf`): FEN based records that
@@ -43,6 +45,10 @@ contain the whole state of the game (remaining checks, walls, gates, counting, e
 that names the variant. It is written by `generate_training_data` of
 [variant-nnue-tools](https://github.com/fairy-stockfish/variant-nnue-tools), see `src/trainer/training_data.h`
 in Fairy-Stockfish for the specification. The old `.bin` format is no longer supported.
+
+Training data can be compressed with gzip to about a quarter of its size, e.g. with `gzip data.fsf`,
+`python -m gzip data.fsf` or 7-Zip (archive format gzip). Compressed files (e.g. `data.fsf.gz`) are
+read directly; they are recognized by their content, so the file name does not matter.
 
 # Train a network
 

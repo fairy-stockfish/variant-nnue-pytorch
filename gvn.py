@@ -8,12 +8,13 @@ training data, and converts positions to features.
 
 Build the library in the src directory of Fairy-Stockfish with
   make trainer-lib ARCH=x86-64-avx2 largeboards=yes
-and either copy libfsf_trainer.so next to this file or point the environment
+and either copy the library (libfsf_trainer.so, .dll or .dylib) next to this file or point the environment
 variable FSF_TRAINER_LIB to it.
 '''
 
 import ctypes
 import glob
+import gzip
 import json
 import os
 import struct
@@ -97,15 +98,22 @@ def _read_header(f, filename):
   return header
 
 
+def _open_data(filename):
+  '''Opens a training data file, which may be compressed with gzip.'''
+  with open(filename, 'rb') as f:
+    compressed = f.read(2) == b'\x1f\x8b'
+  return gzip.open(filename, 'rb') if compressed else open(filename, 'rb')
+
+
 def read_data_header(filename):
   '''Returns the header (key/value pairs) of a training data file in format v2.'''
-  with open(filename, 'rb') as f:
+  with _open_data(filename) as f:
     return _read_header(f, filename)
 
 
 def read_data_records(filename):
   '''Yields the records of a training data file as dicts.'''
-  with open(filename, 'rb') as f:
+  with _open_data(filename) as f:
     _read_header(f, filename)
     while True:
       b = f.read(2)
