@@ -83,6 +83,9 @@ The PSQT weights of a new network start from the piece values of the variant, ex
 stones are flipped or only added (e.g. ataxx, flipello, connect games), where material is no good guess
 and they start from zero. `--psqt-init=zero` starts from zero in any variant.
 
+Reports of the experiments that checked the architecture decisions (horde, amazons and ataxx, king buckets
+and 3check) are in `docs/experiments`.
+
 `python cross_check_eval.py --net <net> --engine <stockfish> --data <val.fsf>` compares the evaluations of a
 network in the engine and in the trainer.
 
