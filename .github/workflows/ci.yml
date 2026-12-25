@@ -20,7 +20,7 @@ jobs:
         with:
           repository: fairy-stockfish/variant-nnue-tools
           # TODO: use the default branch once the format v2 generator is merged
-          ref: claude/vigilant-maxwell-q7t825
+          ref: generic-variant-nnue
           path: variant-nnue-tools
 
       - name: Checkout Fairy-Stockfish
@@ -29,7 +29,7 @@ jobs:
         with:
           repository: fairy-stockfish/Fairy-Stockfish
           # TODO: use the default branch once the generic variant networks are merged
-          ref: claude/vigilant-maxwell-q7t825
+          ref: generic-variant-nnue
           path: Fairy-Stockfish
 
       - name: Cache engine binary
