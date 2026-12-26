@@ -68,7 +68,7 @@ class NNUEWriter():
 
   def write_header(self, model, fc_hash, description):
     self.int32(VERSION) # version
-    self.int32(fc_hash ^ model.feature_set.hash ^ (M.L1*2)) # halfkp network hash
+    self.int32(fc_hash ^ model.feature_set.hash ^ (M.L1*2) ^ model.feature_set.buckets_hash) # halfkp network hash
     encoded_description = description.encode('utf-8')
     self.int32(len(encoded_description)) # Network definition
     self.buf.extend(encoded_description)
@@ -156,7 +156,7 @@ class NNUEReader():
 
   def read_header(self, feature_set, fc_hash):
     self.read_int32(VERSION) # version
-    self.read_int32(fc_hash ^ feature_set.hash ^ (M.L1*2)) # halfkp network hash
+    self.read_int32(fc_hash ^ feature_set.hash ^ (M.L1*2) ^ feature_set.buckets_hash) # halfkp network hash
     desc_len = self.read_int32() # Network definition
     description = self.f.read(desc_len)
 
@@ -211,7 +211,7 @@ def main():
   features.add_argparse_args(parser)
   args = parser.parse_args()
 
-  feature_set = features.get_feature_set_from_name(args.features)
+  feature_set = features.get_feature_set_from_name(args.features, args.buckets)
 
   print('Converting %s to %s' % (args.source, args.target))
 

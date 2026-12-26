@@ -3,8 +3,14 @@ from feature_block import *
 import torch
 import chess
 
-PSQT_BUCKETS = 8
-LS_BUCKETS = 8
+# Schemes to choose the PSQT bucket and the layer stack of a position:
+# name -> (number of buckets, value xored into the hash in the header of the net).
+# The selection itself is implemented in training_data_loader.cpp.
+DEFAULT_BUCKETS = 'material'
+BUCKET_SCHEMES = {
+    'material' : (8, 0),            # number of pieces, used by Fairy-Stockfish
+    'janggi' : (16, 0x4B303316),    # number of pieces, material counting and side to move, used by Janggi-Stockfish
+}
 
 def _calculate_features_hash(features):
     if len(features) == 1:
@@ -22,7 +28,11 @@ class FeatureSet:
     It is basically a concatenation of feature blocks.
     '''
 
-    def __init__(self, features):
+    # Defaults for models that were saved before there was a choice
+    buckets = DEFAULT_BUCKETS
+    buckets_hash = 0
+
+    def __init__(self, features, buckets=DEFAULT_BUCKETS):
         for feature in features:
             if not isinstance(feature, FeatureBlock):
                 raise Exception('All features must subclass FeatureBlock')
@@ -33,8 +43,10 @@ class FeatureSet:
         self.num_real_features = sum(feature.num_real_features for feature in features)
         self.num_virtual_features = sum(feature.num_virtual_features for feature in features)
         self.num_features = sum(feature.num_features for feature in features)
-        self.num_psqt_buckets = PSQT_BUCKETS
-        self.num_ls_buckets = LS_BUCKETS
+        self.buckets = buckets
+        num_buckets, self.buckets_hash = BUCKET_SCHEMES[buckets]
+        self.num_psqt_buckets = num_buckets
+        self.num_ls_buckets = num_buckets
 
     '''
     This method returns the feature ranges for the virtual factors of the

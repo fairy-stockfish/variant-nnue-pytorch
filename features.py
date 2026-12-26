@@ -32,10 +32,10 @@ def get_feature_block_from_name(name):
 def get_feature_blocks_from_names(names):
     return [_feature_blocks_by_name[name] for name in names]
 
-def get_feature_set_from_name(name):
+def get_feature_set_from_name(name, buckets=DEFAULT_BUCKETS):
     feature_block_names = name.split('+')
     blocks = get_feature_blocks_from_names(feature_block_names)
-    return FeatureSet(blocks)
+    return FeatureSet(blocks, buckets)
 
 def get_available_feature_blocks_names():
     return list(iter(_feature_blocks_by_name))
@@ -43,6 +43,7 @@ def get_available_feature_blocks_names():
 def add_argparse_args(parser):
     _default_feature_set_name = 'HalfKAv2^'
     parser.add_argument("--features", dest='features', default=_default_feature_set_name, help="The feature set to use. Can be a union of feature blocks (for example P+HalfKP). \"^\" denotes a factorized block. Currently available feature blocks are: " + ', '.join(get_available_feature_blocks_names()))
+    parser.add_argument("--buckets", dest='buckets', default=DEFAULT_BUCKETS, choices=list(BUCKET_SCHEMES), help="The scheme to choose the PSQT bucket and layer stack: 'material' for Fairy-Stockfish (default), 'janggi' for Janggi-Stockfish.")
 
 def _init():
     for module in _feature_modules:

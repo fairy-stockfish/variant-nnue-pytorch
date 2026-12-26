@@ -74,6 +74,11 @@ The default is:
 python train.py ... --features="HalfKAv2^"
 ```
 
+## Buckets
+The option `--buckets` selects how the PSQT bucket and the layer stack of a position are chosen. The default `material`
+is the one of Fairy-Stockfish. `janggi` is for networks of [Janggi-Stockfish](https://github.com/ianfab/Janggi-Stockfish),
+see [docs/janggi.md](docs/janggi.md). Use the same value for `train.py` and `serialize.py`.
+
 # Logging
 
 ```

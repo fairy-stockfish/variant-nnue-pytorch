@@ -155,7 +155,7 @@ class NNUE(pl.LightningModule):
   def _init_layers(self):
     input_bias = self.input.bias
     with torch.no_grad():
-      for i in range(8):
+      for i in range(self.num_psqt_buckets):
         input_bias[L1 + i] = 0.0
     self.input.bias = nn.Parameter(input_bias)
 
@@ -169,7 +169,7 @@ class NNUE(pl.LightningModule):
     with torch.no_grad():
       initial_values = self.feature_set.get_initial_psqt_features()
       assert len(initial_values) == self.feature_set.num_features
-      for i in range(8):
+      for i in range(self.num_psqt_buckets):
         input_weights[:, L1 + i] = torch.FloatTensor(initial_values) * scale
     self.input.weight = nn.Parameter(input_weights)
 
@@ -207,6 +207,9 @@ class NNUE(pl.LightningModule):
   to new_feature_set.
   '''
   def set_feature_set(self, new_feature_set):
+    if self.feature_set.buckets != new_feature_set.buckets:
+      raise Exception('Cannot change the buckets from {} to {}.'.format(self.feature_set.buckets, new_feature_set.buckets))
+
     if self.feature_set.name == new_feature_set.name:
       return
 

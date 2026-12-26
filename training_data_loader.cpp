@@ -321,12 +321,43 @@ struct FeatureSet
     }
 };
 
+// Scheme to choose the PSQT bucket and the layer stack, see BUCKET_SCHEMES in feature_set.py
+enum struct Buckets
+{
+    Material,  // 8 buckets by the number of pieces, used by Fairy-Stockfish
+    Janggi     // 16 buckets, used by Janggi-Stockfish
+};
+
+static constexpr bool IS_JANGGI_BOARD = FILES == 9 && RANKS == 10 && PIECE_TYPES == 7;
+
+// 4 buckets by the number of pieces, x whether the side to move would win by material counting
+// (with a komi of 1.5 points for black), x the side to move.
+static int janggi_bucket(const Position& pos)
+{
+    // chariot, cannon, soldier, horse, elephant, advisor, general
+    constexpr int points[] = { 13, 7, 2, 5, 3, 3, 0 };
+
+    int diff = 0;
+    for (int i = 0; i < static_cast<int>(Square::NB); ++i)
+    {
+        const Piece piece = pos.pieceAt(static_cast<Square>(i));
+        if (piece != Piece::None)
+            diff += color_of(piece) == Color::White ? points[static_cast<int>(type_of(piece))]
+                                                    : -points[static_cast<int>(type_of(piece))];
+    }
+
+    const bool black = pos.sideToMove() == Color::Black;
+    const bool white_wins = diff >= 2;
+
+    return std::clamp((pos.pieceCount() - 1) * 4 / MAX_PIECES, 0, 3) + 4 * (white_wins != black) + 8 * black;
+}
+
 struct SparseBatch
 {
     static constexpr bool IS_BATCH = true;
 
     template <typename... Ts>
-    SparseBatch(FeatureSet<Ts...>, const std::vector<TrainingDataEntry>& entries)
+    SparseBatch(FeatureSet<Ts...>, const std::vector<TrainingDataEntry>& entries, Buckets buckets)
     {
         num_inputs = FeatureSet<Ts...>::INPUTS;
         size = entries.size();
@@ -355,7 +386,7 @@ struct SparseBatch
 
         for(int i = 0; i < entries.size(); ++i)
         {
-            fill_entry(FeatureSet<Ts...>{}, i, entries[i]);
+            fill_entry(FeatureSet<Ts...>{}, i, entries[i], buckets);
         }
     }
 
@@ -391,14 +422,16 @@ struct SparseBatch
 private:
 
     template <typename... Ts>
-    void fill_entry(FeatureSet<Ts...>, int i, const TrainingDataEntry& e)
+    void fill_entry(FeatureSet<Ts...>, int i, const TrainingDataEntry& e, Buckets buckets)
     {
         is_white[i] = static_cast<float>(e.pos.sideToMove() == Color::White);
         outcome[i] = (e.result + 1.0f) / 2.0f;
         score[i] = e.score;
         check_piece_count(e.pos);
         // Clamped like in the engine
-        psqt_indices[i] = std::clamp((e.pos.pieceCount() - 1) * 8 / MAX_PIECES, 0, 7);
+        psqt_indices[i] = buckets == Buckets::Janggi
+            ? janggi_bucket(e.pos)
+            : std::clamp((e.pos.pieceCount() - 1) * 8 / MAX_PIECES, 0, 7);
         layer_stack_indices[i] = psqt_indices[i];
         fill_features(FeatureSet<Ts...>{}, i, e);
     }
@@ -487,7 +520,7 @@ struct FeaturedBatchStream : Stream<StorageT>
 
     static constexpr int num_feature_threads_per_reading_thread = 2;
 
-    FeaturedBatchStream(int concurrency, const char* filename, int batch_size, bool cyclic, std::function<bool(const TrainingDataEntry&)> skipPredicate) :
+    FeaturedBatchStream(int concurrency, const char* filename, int batch_size, bool cyclic, std::function<bool(const TrainingDataEntry&)> skipPredicate, Buckets buckets) :
         BaseType(
             std::max(
                 1,
@@ -498,7 +531,8 @@ struct FeaturedBatchStream : Stream<StorageT>
             skipPredicate
         ),
         m_concurrency(concurrency),
-        m_batch_size(batch_size)
+        m_batch_size(batch_size),
+        m_buckets(buckets)
     {
         m_stop_flag.store(false);
 
@@ -520,7 +554,7 @@ struct FeaturedBatchStream : Stream<StorageT>
                     }
                 }
 
-                auto batch = new StorageT(FeatureSet{}, entries);
+                auto batch = new StorageT(FeatureSet{}, entries, m_buckets);
 
                 {
                     std::unique_lock lock(m_batch_mutex);
@@ -594,6 +628,7 @@ struct FeaturedBatchStream : Stream<StorageT>
 private:
     int m_batch_size;
     int m_concurrency;
+    Buckets m_buckets;
     std::deque<StorageT*> m_batches;
     std::mutex m_batch_mutex;
     std::mutex m_stream_mutex;
@@ -636,34 +671,51 @@ std::function<bool(const TrainingDataEntry&)> make_skip_predicate(bool filtered,
 
 extern "C" {
 
-    EXPORT Stream<SparseBatch>* CDECL create_sparse_batch_stream(const char* feature_set_c, int concurrency, const char* filename, int batch_size, bool cyclic, bool filtered, int random_fen_skipping)
+    EXPORT Stream<SparseBatch>* CDECL create_sparse_batch_stream(const char* feature_set_c, int concurrency, const char* filename, int batch_size, bool cyclic, bool filtered, int random_fen_skipping, const char* buckets_c)
     {
         auto skipPredicate = make_skip_predicate(filtered, random_fen_skipping);
+
+        std::string_view buckets_name(buckets_c);
+        Buckets buckets = Buckets::Material;
+        if (buckets_name == "janggi")
+        {
+            if (!IS_JANGGI_BOARD)
+            {
+                fprintf(stderr, "Buckets janggi need the settings for Janggi in variant.h, see docs/janggi.md\n");
+                return nullptr;
+            }
+            buckets = Buckets::Janggi;
+        }
+        else if (buckets_name != "material")
+        {
+            fprintf(stderr, "Unknown buckets %s\n", buckets_c);
+            return nullptr;
+        }
 
         std::string_view feature_set(feature_set_c);
         if (feature_set == "HalfKP")
         {
-            return new FeaturedBatchStream<FeatureSet<HalfKP>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate);
+            return new FeaturedBatchStream<FeatureSet<HalfKP>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate, buckets);
         }
         else if (feature_set == "HalfKP^")
         {
-            return new FeaturedBatchStream<FeatureSet<HalfKPFactorized>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate);
+            return new FeaturedBatchStream<FeatureSet<HalfKPFactorized>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate, buckets);
         }
         else if (feature_set == "HalfKA")
         {
-            return new FeaturedBatchStream<FeatureSet<HalfKA>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate);
+            return new FeaturedBatchStream<FeatureSet<HalfKA>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate, buckets);
         }
         else if (feature_set == "HalfKA^")
         {
-            return new FeaturedBatchStream<FeatureSet<HalfKAFactorized>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate);
+            return new FeaturedBatchStream<FeatureSet<HalfKAFactorized>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate, buckets);
         }
         else if (feature_set == "HalfKAv2")
         {
-            return new FeaturedBatchStream<FeatureSet<HalfKAv2>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate);
+            return new FeaturedBatchStream<FeatureSet<HalfKAv2>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate, buckets);
         }
         else if (feature_set == "HalfKAv2^")
         {
-            return new FeaturedBatchStream<FeatureSet<HalfKAv2Factorized>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate);
+            return new FeaturedBatchStream<FeatureSet<HalfKAv2Factorized>, SparseBatch>(concurrency, filename, batch_size, cyclic, skipPredicate, buckets);
         }
         fprintf(stderr, "Unknown feature_set %s\n", feature_set_c);
         return nullptr;
@@ -691,7 +743,7 @@ extern "C" {
 
 int main()
 {
-    auto stream = create_sparse_batch_stream("HalfKP", 4, "10m_d3_q_2.bin", 8192, true, false, 0);
+    auto stream = create_sparse_batch_stream("HalfKP", 4, "10m_d3_q_2.bin", 8192, true, false, 0, "material");
     auto t0 = std::chrono::high_resolution_clock::now();
     for (int i = 0; i < 1000; ++i)
     {

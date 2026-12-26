@@ -69,7 +69,8 @@ class TrainingDataProvider:
         batch_size=None,
         filtered=False,
         random_fen_skipping=0,
-        device='cpu'):
+        device='cpu',
+        buckets='material'):
 
         self.feature_set = feature_set.encode('utf-8')
         self.create_stream = create_stream
@@ -83,6 +84,7 @@ class TrainingDataProvider:
         self.filtered = filtered
         self.random_fen_skipping = random_fen_skipping
         self.device = device
+        self.buckets = buckets.encode('utf-8')
 
         self.stream = self.create_stream(
             self.feature_set,
@@ -91,8 +93,11 @@ class TrainingDataProvider:
             self.batch_size,
             cyclic,
             filtered,
-            random_fen_skipping
+            random_fen_skipping,
+            self.buckets
         )
+        if not self.stream:
+            raise Exception('Cannot create the data loader for features {} and buckets {}.'.format(feature_set, buckets))
 
     def __iter__(self):
         return self
@@ -108,7 +113,7 @@ class TrainingDataProvider:
             raise StopIteration
 
     def __del__(self):
-        if hasattr(self, "stream"):
+        if getattr(self, "stream", None):
             self.destroy_stream(self.stream)
 
 create_sparse_batch_stream = dll.create_sparse_batch_stream
@@ -120,7 +125,8 @@ create_sparse_batch_stream.argtypes = [
     ctypes.c_int,     # batch_size
     ctypes.c_bool,    # cyclic
     ctypes.c_bool,    # filtered
-    ctypes.c_int      # random_fen_skipping
+    ctypes.c_int,     # random_fen_skipping
+    ctypes.c_char_p   # buckets
 ]
 destroy_sparse_batch_stream = dll.destroy_sparse_batch_stream
 destroy_sparse_batch_stream.argtypes = [ctypes.c_void_p]
@@ -132,7 +138,7 @@ destroy_sparse_batch = dll.destroy_sparse_batch
 
 
 class SparseBatchProvider(TrainingDataProvider):
-    def __init__(self, feature_set, filename, batch_size, cyclic=True, num_workers=1, filtered=False, random_fen_skipping=0, device='cpu'):
+    def __init__(self, feature_set, filename, batch_size, cyclic=True, num_workers=1, filtered=False, random_fen_skipping=0, device='cpu', buckets='material'):
         super(SparseBatchProvider, self).__init__(
             feature_set,
             create_sparse_batch_stream,
@@ -145,10 +151,11 @@ class SparseBatchProvider(TrainingDataProvider):
             batch_size,
             filtered,
             random_fen_skipping,
-            device)
+            device,
+            buckets)
 
 class SparseBatchDataset(torch.utils.data.IterableDataset):
-  def __init__(self, feature_set, filename, batch_size, cyclic=True, num_workers=1, filtered=False, random_fen_skipping=0, device='cpu'):
+  def __init__(self, feature_set, filename, batch_size, cyclic=True, num_workers=1, filtered=False, random_fen_skipping=0, device='cpu', buckets='material'):
     super(SparseBatchDataset).__init__()
     self.feature_set = feature_set
     self.filename = filename
@@ -158,9 +165,10 @@ class SparseBatchDataset(torch.utils.data.IterableDataset):
     self.filtered = filtered
     self.random_fen_skipping = random_fen_skipping
     self.device = device
+    self.buckets = buckets
 
   def __iter__(self):
-    return SparseBatchProvider(self.feature_set, self.filename, self.batch_size, cyclic=self.cyclic, num_workers=self.num_workers, filtered=self.filtered, random_fen_skipping=self.random_fen_skipping, device=self.device)
+    return SparseBatchProvider(self.feature_set, self.filename, self.batch_size, cyclic=self.cyclic, num_workers=self.num_workers, filtered=self.filtered, random_fen_skipping=self.random_fen_skipping, device=self.device, buckets=self.buckets)
 
 class FixedNumBatchesDataset(Dataset):
   def __init__(self, dataset, num_batches):

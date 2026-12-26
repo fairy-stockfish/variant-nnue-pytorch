@@ -12,9 +12,9 @@ from torch.utils.data import DataLoader, Dataset
 def make_data_loaders(train_filename, val_filename, feature_set, num_workers, batch_size, filtered, random_fen_skipping, main_device, epoch_size, val_size):
   features_name = feature_set.name
   train_infinite = nnue_dataset.SparseBatchDataset(features_name, train_filename, batch_size, num_workers=num_workers,
-                                                   filtered=filtered, random_fen_skipping=random_fen_skipping, device=main_device)
+                                                   filtered=filtered, random_fen_skipping=random_fen_skipping, device=main_device, buckets=feature_set.buckets)
   val_infinite = nnue_dataset.SparseBatchDataset(features_name, val_filename, batch_size, filtered=filtered,
-                                                   random_fen_skipping=random_fen_skipping, device=main_device)
+                                                   random_fen_skipping=random_fen_skipping, device=main_device, buckets=feature_set.buckets)
   # num_workers has to be 0 for sparse, and 1 for dense
   # it currently cannot work in parallel mode but it shouldn't need to
   train = DataLoader(nnue_dataset.FixedNumBatchesDataset(train_infinite, (epoch_size + batch_size - 1) // batch_size), batch_size=None, batch_sampler=None)
@@ -45,7 +45,7 @@ def main():
   if not os.path.exists(args.val):
     raise Exception('{0} does not exist'.format(args.val))
 
-  feature_set = features.get_feature_set_from_name(args.features)
+  feature_set = features.get_feature_set_from_name(args.features, args.buckets)
 
   if args.resume_from_model is None:
     nnue = M.NNUE(feature_set=feature_set, lambda_=args.lambda_)
@@ -57,6 +57,7 @@ def main():
     nnue.lambda_ = args.lambda_
 
   print("Feature set: {}".format(feature_set.name))
+  print("Buckets: {} ({})".format(feature_set.buckets, feature_set.num_ls_buckets))
   print("Num real features: {}".format(feature_set.num_real_features))
   print("Num virtual features: {}".format(feature_set.num_virtual_features))
   print("Num features: {}".format(feature_set.num_features))
