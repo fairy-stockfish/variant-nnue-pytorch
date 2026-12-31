@@ -3,7 +3,9 @@
 # data generation -> training -> serialization -> loading the net in the engine.
 # The resulting net is meaningless; only the functionality is verified.
 #
-# Usage: scripts/cpu_smoke_test.sh <path to variant-nnue-tools stockfish binary> [work dir]
+# Usage: scripts/cpu_smoke_test.sh <path to variant-nnue-tools stockfish binary> [work dir] [variant]
+# For other variants than chess, variant.h and variant.py have to be written
+# with the trainer_config command of the engine before building the data loader.
 # Requires the data loader to be built (compile_data_loader.bat) and the
 # Python dependencies to be installed (CuPy is not needed).
 
@@ -11,7 +13,7 @@ set -euo pipefail
 
 ENGINE=$(realpath "$1")
 WORKDIR=$(realpath -m "${2:-smoke_test}")
-VARIANT=chess
+VARIANT=${3:-chess}
 PYTHON=${PYTHON:-python}
 TRAINER_DIR=$(cd "$(dirname "$0")/.." && pwd)
 

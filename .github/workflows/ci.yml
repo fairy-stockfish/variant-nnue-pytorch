@@ -51,3 +51,12 @@ jobs:
 
       - name: End-to-end training smoke test
         run: scripts/cpu_smoke_test.sh variant-nnue-tools/src/stockfish smoke_test
+
+      # Flipello has pieces in hand, but no features for them
+      - name: Configure flipello
+        run: |
+          printf '%s\n' "trainer_config flipello $PWD" quit | variant-nnue-tools/src/stockfish
+          sh compile_data_loader.bat
+
+      - name: End-to-end training smoke test of flipello
+        run: scripts/cpu_smoke_test.sh variant-nnue-tools/src/stockfish smoke_test_flipello flipello
