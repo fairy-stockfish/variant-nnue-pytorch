@@ -33,6 +33,13 @@ using namespace chess;
 static constexpr int MAX_PIECES = PIECE_COUNT;
 static constexpr int MAX_HAND_PIECES = POCKETS ? 2 * static_cast<int>(File::FILE_NB) : 0;
 
+// Number of features for a piece in hand. Like in the engine, there are none
+// without pockets, and counts above MAX_HAND_PIECES are not represented.
+static int num_hand_features(const Position& pos, Piece p)
+{
+    return std::min(pos.getHandCount(p), MAX_HAND_PIECES);
+}
+
 static Square orient(Color color, Square sq)
 {
     if (color == Color::White)
@@ -256,7 +263,7 @@ struct HalfKAv2 {
 
         for (PieceType pt = PieceType::Pawn; pt < PieceType::King; ++pt)
             for (Color c : { Color::White, Color::Black })
-                for (int i = 0; i < pos.getHandCount(make_piece(pt, c)); i++)
+                for (int i = 0; i < num_hand_features(pos, make_piece(pt, c)); i++)
                 {
                     values[j] = 1.0f;
                     features[j] = feature_index(color, orient_flip(color, ksq), i, make_piece(pt, c));
@@ -295,7 +302,7 @@ struct HalfKAv2Factorized {
 
         for (PieceType pt = PieceType::Pawn; pt < PieceType::King; ++pt)
             for (Color c : { Color::White, Color::Black })
-                for (int i = 0; i < pos.getHandCount(make_piece(pt, c)); i++)
+                for (int i = 0; i < num_hand_features(pos, make_piece(pt, c)); i++)
                 {
                     values[j] = 1.0f;
                     auto p_idx = static_cast<int>(pt) * 2 + (c != color);
