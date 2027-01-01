@@ -55,12 +55,17 @@ static Square orient(Color color, Square sq)
     }
 }
 
+// Written to variant.h by trainer_config, 0 if the engine does not flip the board for black
+#ifndef FLIP_BLACK
+#define FLIP_BLACK 1
+#endif
+
 static Square orient_flip(Color color, Square sq)
 {
     if (sq == Square::NB)
         // map missing king to zero
         return Square::MIN;
-    if (color == Color::White)
+    if (color == Color::White || !FLIP_BLACK)
     {
         return sq;
     }
@@ -540,7 +545,11 @@ struct FeaturedBatchStream : Stream<StorageT>
                 }
 
             }
-            m_num_workers.fetch_sub(1);
+            {
+                // Hold the lock, so that next() does not miss the notification
+                std::unique_lock lock(m_batch_mutex);
+                m_num_workers.fetch_sub(1);
+            }
             m_batches_any.notify_one();
         };
 
@@ -607,7 +616,7 @@ private:
     std::condition_variable m_batches_not_full;
     std::condition_variable m_batches_any;
     std::atomic_bool m_stop_flag;
-    std::atomic_int m_num_workers;
+    std::atomic_int m_num_workers{0};
 
     std::vector<std::thread> m_workers;
 };
