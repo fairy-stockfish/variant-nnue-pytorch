@@ -55,17 +55,12 @@ static Square orient(Color color, Square sq)
     }
 }
 
-// Written to variant.h by trainer_config, 0 if the engine does not flip the board for black
-#ifndef FLIP_BLACK
-#define FLIP_BLACK 1
-#endif
-
 static Square orient_flip(Color color, Square sq)
 {
     if (sq == Square::NB)
         // map missing king to zero
         return Square::MIN;
-    if (color == Color::White || !FLIP_BLACK)
+    if (color == Color::White)
     {
         return sq;
     }
