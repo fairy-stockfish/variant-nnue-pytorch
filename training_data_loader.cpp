@@ -540,7 +540,11 @@ struct FeaturedBatchStream : Stream<StorageT>
                 }
 
             }
-            m_num_workers.fetch_sub(1);
+            {
+                // Hold the lock, so that next() does not miss the notification
+                std::unique_lock lock(m_batch_mutex);
+                m_num_workers.fetch_sub(1);
+            }
             m_batches_any.notify_one();
         };
 
@@ -607,7 +611,7 @@ private:
     std::condition_variable m_batches_not_full;
     std::condition_variable m_batches_any;
     std::atomic_bool m_stop_flag;
-    std::atomic_int m_num_workers;
+    std::atomic_int m_num_workers{0};
 
     std::vector<std::thread> m_workers;
 };
